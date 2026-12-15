@@ -3,13 +3,20 @@ config {
   schema: "attribution",
   name: "composite_attribution_reporting",
   description: "Reporting table with YoY and MoM, runs incrementally",
-  uniqueKey: ["date", "channel"],
   protected: true,
   bigquery: {
     partitionBy: "date",
     clusterBy: ["channel"]
   },
   tags: ["attribution", "reporting"]
+}
+
+pre_operations {
+  ${when(incremental(),
+    `-- 按日期整段覆盖：先删除重算窗口（与下方读取窗口一致）内的旧行，再插入新结果。
+    -- 不用 uniqueKey MERGE，避免上游 key 变化后旧行残留。
+    DELETE FROM ${self()} WHERE date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 1080 DAY)`
+  )}
 }
 
 WITH 
