@@ -3,13 +3,20 @@ config {
   schema: "attribution",
   name: "composite_campaign_attribution_performance",
   description: "Campaign-level attribution metrics distributed from Channel totals based on Session share (calculated within campaign_performance), including all original weight metadata",
-  uniqueKey: ["date", "channel", "campaign"],
   protected: true,
   bigquery: {
     partitionBy: "date",
     clusterBy: ["channel", "campaign"]
   },
   tags: ["attribution", "campaign", "mta", "composite"],
+}
+
+pre_operations {
+  ${when(incremental(),
+    `-- 按日期整段覆盖：先删除重算窗口（与下方读取窗口一致）内的旧行，再插入新结果。
+    -- 不用 uniqueKey MERGE，避免 key 变化（如 intraday 阶段 campaign 为 (not set)）后旧行残留重复计数。
+    DELETE FROM ${self()} WHERE date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 1080 DAY)`
+  )}
 }
 
 WITH

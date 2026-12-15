@@ -3,14 +3,20 @@ config {
   schema: "attribution",
   name: "channel_performance",
   description: "Daily channel performance with fixed session attribution inheritance (Pillar Page fix)",
-  uniqueKey: ["date", "channel"],
   protected: true,
   bigquery: {
     partitionBy: "date",
-    clusterBy: ["channel"],
-    updatePartitionFilter: "date >= DATE_SUB(CURRENT_DATE('America/Los_Angeles'), INTERVAL 7 DAY)"
+    clusterBy: ["channel"]
   },
   tags: ["attribution", "ga4", "last-click", "merged", "fixed"]
+}
+
+pre_operations {
+  ${when(incremental(),
+    `-- 按日期整段覆盖：先删除重算窗口内的旧行，再插入新结果。
+    -- 不用 uniqueKey MERGE，避免 key 变化（如 intraday 阶段 campaign 为 (not set)）后旧行残留重复计数。
+    DELETE FROM ${self()} WHERE date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY)`
+  )}
 }
 
 WITH Raw_Events AS (
@@ -27,6 +33,7 @@ WITH Raw_Events AS (
     _TABLE_SUFFIX AS table_suffix
   FROM `bigquery-2024.analytics_310494624.events_*`
   WHERE _TABLE_SUFFIX < '20250728'
+    AND _TABLE_SUFFIX NOT LIKE 'intraday%'  -- 排除当天 intraday 表：其 session_traffic_source_last_click 为空
 
   UNION ALL
 
@@ -42,6 +49,7 @@ WITH Raw_Events AS (
     _TABLE_SUFFIX AS table_suffix
   FROM `bigquery-2024.analytics_489554557.events_*`
   WHERE _TABLE_SUFFIX >= '20250728'
+    AND _TABLE_SUFFIX NOT LIKE 'intraday%'  -- 排除当天 intraday 表：其 session_traffic_source_last_click 为空
 ),
 
 Session_Windowed AS (
