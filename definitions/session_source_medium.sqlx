@@ -3,12 +3,18 @@ config {
   schema: "attribution",
   name: "session_source_medium",
   description: "User journey data with fixed session-scoped attribution touchpoints",
-  uniqueKey: ["purchase_date", "transaction_id", "unified_user_id", "event_date", "channel", "source", "medium", "campaign"],
   bigquery: {
     partitionBy: "purchase_date",
-    clusterBy: ["channel", "transaction_id"],
-    updatePartitionFilter: "purchase_date >= DATE_SUB(CURRENT_DATE('America/Los_Angeles'), INTERVAL 37 DAY)"
+    clusterBy: ["channel", "transaction_id"]
   }
+}
+
+pre_operations {
+  ${when(incremental(),
+    `-- 按 purchase_date 整段覆盖：先删除重算窗口（与下方 PurchaseEvents 的 7 天窗口一致）内的旧行，再插入新结果。
+    -- 不用 uniqueKey MERGE：key 含 channel/source/campaign，取值变化后旧行会残留。
+    DELETE FROM ${self()} WHERE purchase_date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY)`
+  )}
 }
 
 WITH RawEvents AS (
