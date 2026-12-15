@@ -333,25 +333,31 @@ AllTouchpoints AS (
 
 PurchaseEvents AS (
   -- 6. 提取交易事件 (保持不变)
-  SELECT
-    unified_user_id,
-    transaction_id,
-    event_timestamp AS purchase_timestamp,
-    transaction_value,
-    DATE(TIMESTAMP_MICROS(event_timestamp), "America/Los_Angeles") AS purchase_date,
-    
-    LAG(event_timestamp, 1, 0) OVER (
-      PARTITION BY unified_user_id 
-      ORDER BY event_timestamp
-    ) AS previous_purchase_timestamp
-  FROM
-    AllTouchpoints
+  -- 先在窗口内全部订单上计算上一笔订单时间，再过滤出要写入的 purchase_date。
+  -- 若先过滤再 LAG，窗口内每个用户的第一笔订单找不到更早的订单，路径会包含更早订单的 purchase 事件，导致金额重复计算。
+  SELECT *
+  FROM (
+    SELECT
+      unified_user_id,
+      transaction_id,
+      event_timestamp AS purchase_timestamp,
+      transaction_value,
+      DATE(TIMESTAMP_MICROS(event_timestamp), "America/Los_Angeles") AS purchase_date,
+
+      LAG(event_timestamp, 1, 0) OVER (
+        PARTITION BY unified_user_id
+        ORDER BY event_timestamp
+      ) AS previous_purchase_timestamp
+    FROM
+      AllTouchpoints
+    WHERE
+      transaction_id IS NOT NULL
+  )
   WHERE
-    transaction_id IS NOT NULL
-    AND ${when(
+    ${when(
       incremental(),
-      `DATE(TIMESTAMP_MICROS(event_timestamp), "America/Los_Angeles") >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY)`,
-      `DATE(TIMESTAMP_MICROS(event_timestamp), "America/Los_Angeles") >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 1080 DAY)`
+      `purchase_date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY)`,
+      `purchase_date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 1080 DAY)`
     )}
 ),
 
