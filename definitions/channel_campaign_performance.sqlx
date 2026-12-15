@@ -14,7 +14,20 @@ pre_operations {
   ${when(incremental(),
     `-- 按日期整段覆盖：先删除重算窗口内的旧行，再插入新结果。
     -- 不用 uniqueKey MERGE，避免 key 变化（如 intraday 阶段 campaign 为 (not set)）后旧行残留重复计数。
-    DELETE FROM ${self()} WHERE date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY)`
+    BEGIN
+      BEGIN TRANSACTION;
+      DELETE FROM ${self()} WHERE date >= DATE_SUB(CURRENT_DATE("America/Los_Angeles"), INTERVAL 7 DAY);`
+  )}
+}
+
+post_operations {
+  ${when(incremental(),
+    `-- 与 pre_operations 中的 BEGIN 配对：删除和插入在同一事务中，插入失败则回滚，保留旧数据。
+      COMMIT TRANSACTION;
+    EXCEPTION WHEN ERROR THEN
+      ROLLBACK TRANSACTION;
+      RAISE USING MESSAGE = @@error.message;
+    END;`
   )}
 }
 
